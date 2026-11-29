@@ -54,6 +54,10 @@ if [[ "${TEST_SWAP_ENV:-0}" == "1" ]]; then
   rm -f -- "$ROOT/backend/.env"
   ln -s -- "$TEST_OUTSIDE_ENV_DIR" "$ROOT/backend/.env"
 fi
+if [[ "${TEST_SWAP_RUNTIME:-0}" == "1" ]]; then
+  mv -- "$ROOT/.runtime" "$ROOT/.runtime.original"
+  ln -s -- "$TEST_OUTSIDE_RUNTIME" "$ROOT/.runtime"
+fi
 exit "${TEST_START_EXIT:-0}"
 START
 
@@ -74,6 +78,7 @@ run_recovery() {
   local mutate_start="$4" mutate_status="$5" create_env="$6"
   local swap_backups="${7:-0}" outside_backups="${8:-}"
   local swap_env="${9:-0}" outside_env_dir="${10:-}"
+  local swap_runtime="${11:-0}" outside_runtime="${12:-}"
   if env \
     TEST_START_EXIT="$start_exit" \
     TEST_STATUS_EXIT="$status_exit" \
@@ -84,6 +89,8 @@ run_recovery() {
     TEST_OUTSIDE_BACKUPS="$outside_backups" \
     TEST_SWAP_ENV="$swap_env" \
     TEST_OUTSIDE_ENV_DIR="$outside_env_dir" \
+    TEST_SWAP_RUNTIME="$swap_runtime" \
+    TEST_OUTSIDE_RUNTIME="$outside_runtime" \
     bash "$root/scripts/recover.sh" > "$root/output.log" 2>&1; then
     RUN_STATUS=0
   else
@@ -208,4 +215,18 @@ assert_mode "$FIXTURE/backend/.env" 600 "environment symlink-to-directory restor
 [[ ! -L "$FIXTURE/backend/.env" ]] || fail "rollback left the environment symlink in place"
 [[ -z "$(find "$OUTSIDE_ENV_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]] || fail "rollback moved secret material into the external directory"
 
-printf '%s\n' 'Recovery rollback tests passed (10 isolated scenarios).'
+# 11. Replacing .runtime during the recovery start stub is detected and never
+# redirects runtime or backup writes into the external target.
+new_fixture "runtime-path-swap"
+printf 'TOKEN=original-value\n' > "$FIXTURE/backend/.env"
+OUTSIDE_RUNTIME="$TEST_ROOT/outside-runtime-race"
+mkdir -m 700 "$OUTSIDE_RUNTIME"
+run_recovery "$FIXTURE" 0 0 0 0 0 0 "" 0 "" 1 "$OUTSIDE_RUNTIME"
+assert_status 1 "$RUN_STATUS" "runtime path replacement"
+assert_content "$FIXTURE/backend/.env" "TOKEN=original-value" "runtime path replacement rollback"
+[[ -L "$FIXTURE/.runtime" ]] || fail "runtime path replacement fixture did not install its symlink"
+[[ -z "$(find "$OUTSIDE_RUNTIME" -mindepth 1 -maxdepth 1 -print -quit)" ]] || fail "runtime path replacement wrote outside the repository"
+[[ -n "$(find "$FIXTURE/.runtime.original/backups" -maxdepth 1 -type f -name '*.bak' -print -quit)" ]] || fail "pinned backup was not retained in the original runtime"
+[[ "$(cat "$FIXTURE/.test-calls")" == "start" ]] || fail "status ran after runtime path identity changed"
+
+printf '%s\n' 'Recovery rollback tests passed (11 isolated scenarios).'
