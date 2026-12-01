@@ -30,12 +30,13 @@ def _dotted_name(node: ast.AST) -> str:
     return ""
 
 
-def _imports(tree: ast.AST) -> tuple[set[str], set[str], set[str], set[str], set[str]]:
+def _imports(tree: ast.AST) -> tuple[set[str], set[str], set[str], set[str], set[str], set[str]]:
     subprocess_modules = {"subprocess"}
     subprocess_functions: set[str] = set()
     os_modules = {"os"}
     os_functions: set[str] = set()
     cors_names = {"CORSMiddleware"}
+    asyncio_shell_functions: set[str] = set()
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -57,6 +58,12 @@ def _imports(tree: ast.AST) -> tuple[set[str], set[str], set[str], set[str], set
                     for alias in node.names
                     if alias.name in _OS_SHELL_METHODS
                 )
+            elif node.module in {"asyncio", "asyncio.subprocess"}:
+                asyncio_shell_functions.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "create_subprocess_shell"
+                )
             elif node.module and node.module.endswith("middleware.cors"):
                 cors_names.update(
                     alias.asname or alias.name
@@ -64,7 +71,7 @@ def _imports(tree: ast.AST) -> tuple[set[str], set[str], set[str], set[str], set
                     if alias.name == "CORSMiddleware"
                 )
 
-    return subprocess_modules, subprocess_functions, os_modules, os_functions, cors_names
+    return subprocess_modules, subprocess_functions, os_modules, os_functions, cors_names, asyncio_shell_functions
 
 
 def _is_wildcard(value: object) -> bool:
@@ -89,7 +96,7 @@ def inspect_source(source: str, filename: str = "<source>") -> list[str]:
     except SyntaxError as exc:
         return [f"{filename}:{exc.lineno or 1}: Python syntax could not be inspected: {exc.msg}"]
 
-    subprocess_modules, subprocess_functions, os_modules, os_functions, cors_names = _imports(tree)
+    subprocess_modules, subprocess_functions, os_modules, os_functions, cors_names, asyncio_shell_functions = _imports(tree)
     findings: list[str] = []
 
     for node in ast.walk(tree):
@@ -116,6 +123,10 @@ def inspect_source(source: str, filename: str = "<source>") -> list[str]:
             and node.func.id in subprocess_functions
             and node.func.id in _ALWAYS_SHELL_SUBPROCESS_METHODS
         )
+        if is_subprocess_call and any(item.arg is None for item in node.keywords):
+            findings.append(
+                f"{filename}:{node.lineno}: unpacked subprocess options cannot be statically verified"
+            )
         if is_subprocess_call and (
             is_always_shell
             or (
@@ -138,7 +149,10 @@ def inspect_source(source: str, filename: str = "<source>") -> list[str]:
         ) or (
             isinstance(node.func, ast.Name)
             and node.func.id in os_functions
-        ) or function_name.endswith("create_subprocess_shell")
+        ) or function_name.endswith("create_subprocess_shell") or (
+            isinstance(node.func, ast.Name)
+            and node.func.id in asyncio_shell_functions
+        )
         if is_os_shell_call:
             findings.append(
                 f"{filename}:{node.lineno}: shell-execution helper {function_name} is not allowed"
