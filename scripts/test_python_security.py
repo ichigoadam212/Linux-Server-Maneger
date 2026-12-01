@@ -28,6 +28,25 @@ execute(["uname", "-a"], shell=use_shell)
 """
         self.assertTrue(any("enable a shell" in item for item in inspect_source(source)))
 
+    def test_unpacked_subprocess_options_are_rejected(self):
+        source = """
+import subprocess
+subprocess.run(["id"], **options)
+subprocess.run(["id"], **{"shell": True})
+"""
+        findings = inspect_source(source)
+        self.assertEqual(
+            sum("unpacked subprocess options" in item for item in findings),
+            2,
+        )
+
+    def test_aliased_asyncio_shell_helper_is_rejected(self):
+        source = """
+from asyncio import create_subprocess_shell as spawn_shell
+spawn_shell("id")
+"""
+        self.assertTrue(any("spawn_shell" in item for item in inspect_source(source)))
+
     def test_shell_wrappers_are_rejected(self):
         source = """
 import subprocess
