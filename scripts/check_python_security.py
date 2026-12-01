@@ -127,8 +127,16 @@ def inspect_source(source: str, filename: str = "<source>") -> list[str]:
             findings.append(
                 f"{filename}:{node.lineno}: unpacked subprocess options cannot be statically verified"
             )
+        # Popen's ninth positional parameter is shell. The subprocess
+        # convenience wrappers forward *popenargs to Popen, so inspect it too.
+        positional_shell_enabled = False
+        if is_subprocess_call and len(node.args) > 8:
+            positional_known, positional_value = _literal(node.args[8])
+            positional_shell_enabled = not positional_known or positional_value is not False
+
         if is_subprocess_call and (
             is_always_shell
+            or positional_shell_enabled
             or (
                 shell_keyword is not None
                 and not (

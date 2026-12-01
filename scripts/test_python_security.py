@@ -47,6 +47,27 @@ spawn_shell("id")
 """
         self.assertTrue(any("spawn_shell" in item for item in inspect_source(source)))
 
+    def test_positional_shell_true_is_rejected(self):
+        source = """
+from subprocess import Popen as spawn
+spawn(["id"], -1, None, None, None, None, None, True, True)
+"""
+        self.assertTrue(any("enable a shell" in item for item in inspect_source(source)))
+
+    def test_positional_shell_false_is_allowed(self):
+        source = """
+import subprocess
+subprocess.Popen(["id"], -1, None, None, None, None, None, True, False)
+"""
+        self.assertEqual(inspect_source(source), [])
+
+    def test_dynamic_positional_shell_is_rejected(self):
+        source = """
+import subprocess
+subprocess.Popen(["id"], -1, None, None, None, None, None, True, shell_mode)
+"""
+        self.assertTrue(any("enable a shell" in item for item in inspect_source(source)))
+
     def test_shell_wrappers_are_rejected(self):
         source = """
 import subprocess
