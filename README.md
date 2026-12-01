@@ -137,7 +137,7 @@ Local interactive API docs: http://127.0.0.1:8000/docs.
 - Localhost-only binding by default.
 - A restrictive dashboard Content Security Policy blocks remote scripts and non-loopback API connections.
 - No arbitrary shell execution and no user-supplied command strings.
-- Service actions are restricted to discovered systemd --user units.
+- systemd user-unit actions are restricted to units discovered at request time. LinuxCore API/dashboard lifecycle actions are separate and require PID files plus exact checkout-specific command-line identity; they never use sudo or system-wide service control.
 - Container actions require an accessible rootless runtime and a container present in its current inventory.
 - No sudo, root escalation, system-wide service control, firewall changes, package-manager endpoint, or Android system access.
 - Recovery operates only on this repository's own local startup scripts and backs up the backend environment file before running them.
