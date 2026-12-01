@@ -31,6 +31,12 @@ render_module_guard_line=$((render_module_line + 2))
   echo "FAIL: stale module renders are not rejected before changing the UI" >&2
   exit 1
 }
+settings_line="$(grep -n -F 'if (page === "settings") {' "$JS" | head -n 1 | cut -d: -f1)"
+[[ -n "$settings_line" ]] || { echo "FAIL: settings renderer is missing" >&2; exit 1; }
+[[ "$(sed -n "$((settings_line + 1))p" "$JS")" == *'loadingNotice.remove();'* ]] || {
+  echo "FAIL: settings renderer leaves the loading notice visible" >&2
+  exit 1
+}
 require_text "$HTML" 'id="moduleContent" class="module-content" aria-live="polite"' "module updates are not announced accessibly"
 require_text "$HTML" 'app.js?v=0.7.5' "frontend cache version was not bumped"
 require_text "$JS" 'AbortSignal.timeout(30000)' "diagnostics timeout does not cover bounded capability probes"
