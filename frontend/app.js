@@ -639,6 +639,7 @@ async function renderModule(page) {
     }
 
     if (page === "settings") {
+      loadingNotice.remove();
       [
         ["External integrations", isArabic ? "معطّلة" : "Disabled"],
         ["Host data sharing", isArabic ? "معطّل" : "Disabled"],
