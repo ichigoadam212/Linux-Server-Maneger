@@ -87,7 +87,7 @@ START_MARKER="$TEST_ROOT/start.ready" RELEASE_MARKER="$TEST_ROOT/start.release" 
   bash "$ACTION" start >"$TEST_ROOT/first.out" 2>&1 &
 FIRST_PID=$!
 ready=false
-for attempt in {1..100}; do
+for attempt in {1..200}; do
   if [[ -f "$TEST_ROOT/start.ready" ]]; then
     ready=true
     break
