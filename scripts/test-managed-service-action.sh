@@ -57,6 +57,25 @@ grep -Fq 'rm -r --' "$TEST_ROOT/stale.out"
 }
 rm -r -- "$TEST_ROOT/.runtime/lifecycle.lock"
 
+# A lock directory with no PID is treated as occupied and is never removed.
+mkdir -p -m 700 "$TEST_ROOT/.runtime/lifecycle.lock"
+if bash "$ACTION" start >"$TEST_ROOT/empty-pid.out" 2>&1; then
+  echo "FAIL: lock with missing PID was accepted." >&2
+  exit 1
+else
+  status=$?
+  [[ "$status" -eq 3 ]] || {
+    echo "FAIL: missing-PID lock returned status $status instead of 3." >&2
+    exit 1
+  }
+fi
+grep -Fq "already running or starting" "$TEST_ROOT/empty-pid.out"
+[[ -d "$TEST_ROOT/.runtime/lifecycle.lock" ]] || {
+  echo "FAIL: missing-PID lock was unexpectedly removed." >&2
+  exit 1
+}
+rm -r -- "$TEST_ROOT/.runtime/lifecycle.lock"
+
 # A live/starting lock blocks a second lifecycle action.
 START_DELAY=2 bash "$ACTION" start >"$TEST_ROOT/first.out" 2>&1 &
 FIRST_PID=$!
