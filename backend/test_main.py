@@ -590,6 +590,15 @@ def test_lifecycle_lock_status_is_advisory_and_handles_missing_pid(monkeypatch, 
     monkeypatch.setattr(main.psutil, "pid_exists", lambda pid: True)
     assert main.lifecycle_lock_status(root) == "running"
 
+    # Malformed and implausibly large values are untrusted input, not API errors.
+    monkeypatch.setattr(main.psutil, "pid_exists", lambda pid: (_ for _ in ()).throw(
+        AssertionError("pid_exists must not receive an invalid PID")
+    ))
+    (lock / "pid").write_text("not-a-pid", encoding="utf-8")
+    assert main.lifecycle_lock_status(root) == "unknown"
+    (lock / "pid").write_text("9" * 100, encoding="utf-8")
+    assert main.lifecycle_lock_status(root) == "unknown"
+
 
 def test_managed_services_action_returns_helpful_409_for_existing_lifecycle_lock(monkeypatch, tmp_path):
     root = tmp_path / "linuxcore"
