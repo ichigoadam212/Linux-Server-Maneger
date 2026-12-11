@@ -568,3 +568,24 @@ def test_recovery_run_rejects_overlapping_operation():
         assert "already running" in response.json()["detail"]
     finally:
         main.RECOVERY_LOCK.release()
+
+def test_lifecycle_action_running_reports_any_existing_lock(tmp_path):
+    root = tmp_path / "linuxcore"
+    lock = root / ".runtime" / "lifecycle.lock"
+    assert main.lifecycle_action_running(root) is False
+    lock.mkdir(parents=True)
+    assert main.lifecycle_action_running(root) is True
+    (lock / "pid").write_text("999999999", encoding="utf-8")
+    assert main.lifecycle_action_running(root) is True
+
+
+def test_managed_services_action_returns_409_for_existing_lifecycle_lock(monkeypatch, tmp_path):
+    root = tmp_path / "linuxcore"
+    (root / ".runtime" / "lifecycle.lock").mkdir(parents=True)
+    monkeypatch.setattr(main.Path, "resolve", lambda self: root / "backend" / "main.py")
+    try:
+        main.managed_services_action(main.ManagedServiceAction(action="start"))
+    except main.HTTPException as exc:
+        assert exc.status_code == 409
+    else:
+        raise AssertionError("Existing lifecycle lock must return HTTP 409")
