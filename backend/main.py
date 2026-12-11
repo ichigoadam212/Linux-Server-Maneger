@@ -481,9 +481,15 @@ def managed_services():
     return managed_services_inventory()
 
 
+def lifecycle_action_running(root: Path) -> bool:
+    return (root / ".runtime" / "lifecycle.lock").exists()
+
+
 @app.post("/api/v1/managed-services/action")
 def managed_services_action(request: ManagedServiceAction):
     root = Path(__file__).resolve().parent.parent
+    if lifecycle_action_running(root):
+        raise HTTPException(status_code=409, detail="A LinuxCore lifecycle lock exists and requires review.")
     runner = root / "scripts" / "managed-service-action.sh"
     if not runner.is_file():
         raise HTTPException(status_code=503, detail="LinuxCore lifecycle action runner is missing.")
