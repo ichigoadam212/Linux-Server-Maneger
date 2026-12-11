@@ -11,7 +11,12 @@ chmod +x "$TEST_ROOT/scripts/managed-service-action.sh"
 cat > "$TEST_ROOT/scripts/start.sh" <<'START'
 #!/usr/bin/env bash
 printf 'start\n' >> "$TEST_ROOT/actions.log"
-sleep "$START_DELAY"
+if [[ -n "${START_MARKER:-}" ]]; then
+  : > "$START_MARKER"
+  while [[ ! -e "$RELEASE_MARKER" ]]; do sleep 0.05; done
+else
+  sleep "$START_DELAY"
+fi
 START
 cat > "$TEST_ROOT/scripts/stop.sh" <<'STOP'
 #!/usr/bin/env bash
@@ -76,36 +81,41 @@ grep -Fq "already running or starting" "$TEST_ROOT/empty-pid.out"
 }
 rm -r -- "$TEST_ROOT/.runtime/lifecycle.lock"
 
-# A live/starting lock blocks a second lifecycle action.
-START_DELAY=2 bash "$ACTION" start >"$TEST_ROOT/first.out" 2>&1 &
+# A live/starting lock blocks a second lifecycle action. The stub waits
+# for an explicit release marker so the overlap is deterministic on CI runners.
+START_MARKER="$TEST_ROOT/start.ready" RELEASE_MARKER="$TEST_ROOT/start.release" \
+  bash "$ACTION" start >"$TEST_ROOT/first.out" 2>&1 &
 FIRST_PID=$!
 ready=false
-for attempt in {1..50}; do
-  if [[ -f "$TEST_ROOT/.runtime/lifecycle.lock/pid" ]]; then
+for attempt in {1..100}; do
+  if [[ -f "$TEST_ROOT/start.ready" ]]; then
     ready=true
     break
   fi
-  sleep 0.1
+  sleep 0.05
 done
 if [[ "$ready" != true ]]; then
-  kill "$FIRST_PID" 2>/dev/null || true
+  touch "$TEST_ROOT/start.release"
   wait "$FIRST_PID" 2>/dev/null || true
-  echo "FAIL: first lifecycle action did not acquire its lock." >&2
+  echo "FAIL: first lifecycle action did not reach its start stub." >&2
   exit 1
 fi
 if bash "$ACTION" stop >"$TEST_ROOT/second.out" 2>&1; then
-  kill "$FIRST_PID" 2>/dev/null || true
+  touch "$TEST_ROOT/start.release"
   wait "$FIRST_PID" 2>/dev/null || true
   echo "FAIL: concurrent lifecycle action was accepted." >&2
   exit 1
 else
   status=$?
   [[ "$status" -eq 3 ]] || {
+    touch "$TEST_ROOT/start.release"
+    wait "$FIRST_PID" 2>/dev/null || true
     echo "FAIL: concurrent action returned status $status instead of 3." >&2
     exit 1
   }
 fi
 grep -Fq "already running or starting" "$TEST_ROOT/second.out"
+touch "$TEST_ROOT/start.release"
 wait "$FIRST_PID"
 [[ ! -e "$TEST_ROOT/.runtime/lifecycle.lock" ]] || {
   echo "FAIL: lifecycle lock was not cleaned after successful completion." >&2
