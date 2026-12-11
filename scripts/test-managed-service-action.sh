@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SOURCE_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TEST_ROOT="$(mktemp -d)"
+trap 'rm -rf -- "$TEST_ROOT"' EXIT
+mkdir -p "$TEST_ROOT/scripts"
+cp "$SOURCE_ROOT/scripts/managed-service-action.sh" "$TEST_ROOT/scripts/managed-service-action.sh"
+chmod +x "$TEST_ROOT/scripts/managed-service-action.sh"
+
+cat > "$TEST_ROOT/scripts/start.sh" <<'START'
+#!/usr/bin/env bash
+printf 'start\n' >> "$TEST_ROOT/actions.log"
+sleep "$START_DELAY"
+START
+cat > "$TEST_ROOT/scripts/stop.sh" <<'STOP'
+#!/usr/bin/env bash
+printf 'stop\n' >> "$TEST_ROOT/actions.log"
+STOP
+chmod +x "$TEST_ROOT/scripts/start.sh" "$TEST_ROOT/scripts/stop.sh"
+export TEST_ROOT START_DELAY=0
+
+ACTION="$TEST_ROOT/scripts/managed-service-action.sh"
+
+# Unsupported actions fail before creating runtime state.
+if bash "$ACTION" unsupported >"$TEST_ROOT/invalid.out" 2>&1; then
+  echo "FAIL: unsupported lifecycle action was accepted." >&2
+  exit 1
+fi
+[[ ! -e "$TEST_ROOT/.runtime" ]] || {
+  echo "FAIL: unsupported action created runtime state." >&2
+  exit 1
+}
+
+# Runtime symlinks are rejected.
+mkdir -p "$TEST_ROOT/real-runtime"
+ln -s "$TEST_ROOT/real-runtime" "$TEST_ROOT/.runtime"
+if bash "$ACTION" start >"$TEST_ROOT/symlink.out" 2>&1; then
+  echo "FAIL: symlink runtime path was accepted." >&2
+  exit 1
+fi
+grep -Fq "Runtime path must not be a symlink." "$TEST_ROOT/symlink.out"
+rm "$TEST_ROOT/.runtime"
+
+# A stale lock is never removed or reclaimed automatically.
+mkdir -p -m 700 "$TEST_ROOT/.runtime/lifecycle.lock"
+printf '999999999\n' > "$TEST_ROOT/.runtime/lifecycle.lock/pid"
+if bash "$ACTION" start >"$TEST_ROOT/stale.out" 2>&1; then
+  echo "FAIL: stale lifecycle lock was reclaimed automatically." >&2
+  exit 1
+fi
+grep -Fq "Stale lifecycle lock (PID 999999999 is not running)." "$TEST_ROOT/stale.out"
+grep -Fq 'rm -r --' "$TEST_ROOT/stale.out"
+[[ -f "$TEST_ROOT/.runtime/lifecycle.lock/pid" ]] || {
+  echo "FAIL: stale lock was unexpectedly removed." >&2
+  exit 1
+}
+rm -r -- "$TEST_ROOT/.runtime/lifecycle.lock"
+
+# A live/starting lock blocks a second lifecycle action.
+START_DELAY=2 bash "$ACTION" start >"$TEST_ROOT/first.out" 2>&1 &
+FIRST_PID=$!
+ready=false
+for attempt in {1..50}; do
+  if [[ -f "$TEST_ROOT/.runtime/lifecycle.lock/pid" ]]; then
+    ready=true
+    break
+  fi
+  sleep 0.1
+done
+if [[ "$ready" != true ]]; then
+  kill "$FIRST_PID" 2>/dev/null || true
+  wait "$FIRST_PID" 2>/dev/null || true
+  echo "FAIL: first lifecycle action did not acquire its lock." >&2
+  exit 1
+fi
+if bash "$ACTION" stop >"$TEST_ROOT/second.out" 2>&1; then
+  kill "$FIRST_PID" 2>/dev/null || true
+  wait "$FIRST_PID" 2>/dev/null || true
+  echo "FAIL: concurrent lifecycle action was accepted." >&2
+  exit 1
+else
+  status=$?
+  [[ "$status" -eq 3 ]] || {
+    echo "FAIL: concurrent action returned status $status instead of 3." >&2
+    exit 1
+  }
+fi
+grep -Fq "already running or starting" "$TEST_ROOT/second.out"
+wait "$FIRST_PID"
+[[ ! -e "$TEST_ROOT/.runtime/lifecycle.lock" ]] || {
+  echo "FAIL: lifecycle lock was not cleaned after successful completion." >&2
+  exit 1
+}
+
+# Restart preserves stop-then-start ordering.
+: > "$TEST_ROOT/actions.log"
+bash "$ACTION" restart
+[[ "$(cat "$TEST_ROOT/actions.log")" == $'stop\nstart' ]] || {
+  echo "FAIL: restart did not execute stop then start." >&2
+  cat "$TEST_ROOT/actions.log" >&2
+  exit 1
+}
+
+echo "LinuxCore lifecycle lock tests passed (fail-closed stale lock, concurrency, symlink guard and cleanup)."
