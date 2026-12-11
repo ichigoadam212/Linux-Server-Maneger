@@ -489,14 +489,16 @@ def lifecycle_lock_status(root: Path) -> str:
     """Return advisory lock-owner status; never use it to reclaim a lock."""
     lock = root / ".runtime" / "lifecycle.lock"
     try:
-        holder = int((lock / "pid").read_text(encoding="utf-8").strip())
-        if holder <= 0:
+        raw_pid = (lock / "pid").read_text(encoding="utf-8").strip()
+        # PID files are untrusted input: reject malformed and implausibly large values.
+        if not re.fullmatch(r"[1-9][0-9]{0,9}", raw_pid):
             return "unknown"
-    except (OSError, ValueError):
+        holder = int(raw_pid)
+    except (OSError, ValueError, OverflowError):
         return "unknown"
     try:
         return "running" if psutil.pid_exists(holder) else "stale"
-    except (OSError, ValueError):
+    except (OSError, ValueError, OverflowError, psutil.Error):
         return "unknown"
 
 
