@@ -2,7 +2,7 @@ name: Linux Server Manager CI
 
 on:
   push:
-    branches: [main, "fix/**", "feat/**", "test/**"]
+    branches: [main, "fix/**", "feat/**", "test/**", "security/**"]
   pull_request:
     # Include stacked PRs that target an existing feature branch as well as main/fix branches.
     branches: [main, "fix/**", "feat/**"]
