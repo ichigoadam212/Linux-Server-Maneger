@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 import main
 from main import app
 
-client = TestClient(app)
+client = TestClient(app, base_url="http://127.0.0.1:8000")
 
 
 def test_fixed_command_runner_uses_argument_vector_and_caps_output(monkeypatch):
@@ -66,7 +66,7 @@ def test_health_endpoint():
 
 def test_remote_api_is_disabled_without_access_token(monkeypatch):
     monkeypatch.delenv("LINUXCORE_ACCESS_TOKEN", raising=False)
-    remote_client = TestClient(app, client=("203.0.113.10", 54321))
+    remote_client = TestClient(app, base_url="http://127.0.0.1:8000", client=("203.0.113.10", 54321))
 
     response = remote_client.get("/api/v1/health", headers={
         "X-Forwarded-For": "127.0.0.1",
@@ -80,7 +80,7 @@ def test_remote_api_is_disabled_without_access_token(monkeypatch):
 def test_remote_api_requires_valid_bearer_token(monkeypatch):
     token = "linuxcore-test-token-" + ("x" * 40)
     monkeypatch.setenv("LINUXCORE_ACCESS_TOKEN", token)
-    remote_client = TestClient(app, client=("203.0.113.10", 54321))
+    remote_client = TestClient(app, base_url="http://127.0.0.1:8000", client=("203.0.113.10", 54321))
 
     missing = remote_client.get("/api/v1/health")
     invalid = remote_client.get("/api/v1/health", headers={
@@ -99,7 +99,7 @@ def test_remote_api_requires_valid_bearer_token(monkeypatch):
 
 def test_remote_api_rejects_weak_configured_token(monkeypatch):
     monkeypatch.setenv("LINUXCORE_ACCESS_TOKEN", "too-short")
-    remote_client = TestClient(app, client=("203.0.113.10", 54321))
+    remote_client = TestClient(app, base_url="http://127.0.0.1:8000", client=("203.0.113.10", 54321))
 
     response = remote_client.get("/api/v1/metrics")
 
@@ -568,3 +568,11 @@ def test_recovery_run_rejects_overlapping_operation():
         assert "already running" in response.json()["detail"]
     finally:
         main.RECOVERY_LOCK.release()
+
+
+def test_rebinding_host_header_is_rejected_without_token(monkeypatch):
+    monkeypatch.delenv("LINUXCORE_ACCESS_TOKEN", raising=False)
+    response = client.get("/api/v1/health", headers={"Host": "attacker.example:8000"})
+    assert response.status_code == 403
+    assert client.get("/api/v1/health").status_code == 200
+

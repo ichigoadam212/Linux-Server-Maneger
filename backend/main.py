@@ -85,6 +85,24 @@ async def protect_remote_api_access(request: Request, call_next):
     return response
 
 
+# Hosts the loopback-only API legitimately answers to. A rebinding attack
+# arrives with the attacker's domain in the Host header and is rejected.
+ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1:8000", "localhost:8000", "[::1]:8000"}
+
+
+@app.middleware("http")
+async def block_dns_rebinding(request: Request, call_next):
+    if request.url.path.startswith("/api/") and not os.getenv("LINUXCORE_ACCESS_TOKEN", "").strip():
+        host = request.headers.get("host", "").strip().lower()
+        if host not in ALLOWED_LOOPBACK_HOSTS:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Host header rejected."},
+                headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+            )
+    return await call_next(request)
+
+
 # Prevent overlapping recovery runs inside this API process.
 RECOVERY_LOCK = threading.Lock()
 
