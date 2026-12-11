@@ -2,7 +2,7 @@ name: Linux Server Manager CI
 
 on:
   push:
-    branches: [main, "fix/**", "feat/**", "test/**"]
+    branches: [main, "fix/**", "feat/**", "test/**", "security/**"]
   pull_request:
     # Include stacked PRs that target an existing feature branch as well as main/fix branches.
     branches: [main, "fix/**", "feat/**"]
@@ -62,6 +62,9 @@ jobs:
 
       - name: Test LinuxCore supervisor
         run: bash ../scripts/test-supervisor.sh
+
+      - name: Test lifecycle action lock
+        run: bash ../scripts/test-managed-service-action.sh
 
       - name: Test systemd user-service installer
         run: bash ../scripts/test-user-service-installer.sh

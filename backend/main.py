@@ -481,9 +481,39 @@ def managed_services():
     return managed_services_inventory()
 
 
+def lifecycle_action_running(root: Path) -> bool:
+    return (root / ".runtime" / "lifecycle.lock").exists()
+
+
+def lifecycle_lock_status(root: Path) -> str:
+    """Return advisory lock-owner status; never use it to reclaim a lock."""
+    lock = root / ".runtime" / "lifecycle.lock"
+    try:
+        raw_pid = (lock / "pid").read_text(encoding="utf-8").strip()
+        # PID files are untrusted input: reject malformed and implausibly large values.
+        if not re.fullmatch(r"[1-9][0-9]{0,9}", raw_pid):
+            return "unknown"
+        holder = int(raw_pid)
+    except (OSError, ValueError, OverflowError):
+        return "unknown"
+    try:
+        return "running" if psutil.pid_exists(holder) else "stale"
+    except (OSError, ValueError, OverflowError, psutil.Error):
+        return "unknown"
+
+
 @app.post("/api/v1/managed-services/action")
 def managed_services_action(request: ManagedServiceAction):
     root = Path(__file__).resolve().parent.parent
+    if lifecycle_action_running(root):
+        status = lifecycle_lock_status(root)
+        detail = (
+            f"A LinuxCore lifecycle lock exists ({status}; PID status is advisory only "
+            "because operating systems may reuse PIDs). Verify that no lifecycle action "
+            "is active, then from the project root remove it manually with: "
+            "rm -r -- .runtime/lifecycle.lock"
+        )
+        raise HTTPException(status_code=409, detail=detail)
     runner = root / "scripts" / "managed-service-action.sh"
     if not runner.is_file():
         raise HTTPException(status_code=503, detail="LinuxCore lifecycle action runner is missing.")

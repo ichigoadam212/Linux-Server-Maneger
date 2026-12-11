@@ -568,3 +568,54 @@ def test_recovery_run_rejects_overlapping_operation():
         assert "already running" in response.json()["detail"]
     finally:
         main.RECOVERY_LOCK.release()
+
+def test_lifecycle_action_running_reports_any_existing_lock(tmp_path):
+    root = tmp_path / "linuxcore"
+    lock = root / ".runtime" / "lifecycle.lock"
+    assert main.lifecycle_action_running(root) is False
+    lock.mkdir(parents=True)
+    assert main.lifecycle_action_running(root) is True
+    (lock / "pid").write_text("999999999", encoding="utf-8")
+    assert main.lifecycle_action_running(root) is True
+
+
+def test_lifecycle_lock_status_is_advisory_and_handles_missing_pid(monkeypatch, tmp_path):
+    root = tmp_path / "linuxcore"
+    lock = root / ".runtime" / "lifecycle.lock"
+    lock.mkdir(parents=True)
+    assert main.lifecycle_lock_status(root) == "unknown"
+    (lock / "pid").write_text("4321", encoding="utf-8")
+    monkeypatch.setattr(main.psutil, "pid_exists", lambda pid: False)
+    assert main.lifecycle_lock_status(root) == "stale"
+    monkeypatch.setattr(main.psutil, "pid_exists", lambda pid: True)
+    assert main.lifecycle_lock_status(root) == "running"
+
+    # Malformed and implausibly large values are untrusted input, not API errors.
+    monkeypatch.setattr(main.psutil, "pid_exists", lambda pid: (_ for _ in ()).throw(
+        AssertionError("pid_exists must not receive an invalid PID")
+    ))
+    (lock / "pid").write_text("not-a-pid", encoding="utf-8")
+    assert main.lifecycle_lock_status(root) == "unknown"
+    (lock / "pid").write_text("9" * 100, encoding="utf-8")
+    assert main.lifecycle_lock_status(root) == "unknown"
+
+
+def test_managed_services_action_returns_helpful_409_for_existing_lifecycle_lock(monkeypatch, tmp_path):
+    root = tmp_path / "linuxcore"
+    lock = root / ".runtime" / "lifecycle.lock"
+    lock.mkdir(parents=True)
+    (lock / "pid").write_text("4321", encoding="utf-8")
+    monkeypatch.setattr(main.Path, "resolve", lambda self: root / "backend" / "main.py")
+    monkeypatch.setattr(main.psutil, "pid_exists", lambda pid: False)
+    monkeypatch.setattr(main.subprocess, "Popen", lambda *args, **kwargs: (_ for _ in ()).throw(
+        AssertionError("Lifecycle runner must not start while a lock exists")
+    ))
+    try:
+        main.managed_services_action(main.ManagedServiceAction(action="start"))
+    except main.HTTPException as exc:
+        assert exc.status_code == 409
+        assert "stale" in exc.detail
+        assert "rm -r -- .runtime/lifecycle.lock" in exc.detail
+        assert "advisory only" in exc.detail
+    else:
+        raise AssertionError("Existing lifecycle lock must return HTTP 409")
