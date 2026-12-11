@@ -481,6 +481,10 @@ def managed_services():
     return managed_services_inventory()
 
 
+def lifecycle_action_running(root: Path) -> bool:
+    return (root / ".runtime" / "lifecycle.lock").exists()
+
+
 def lifecycle_lock_status(root: Path) -> str:
     """Return advisory lock-owner status; never use it to reclaim a lock."""
     lock = root / ".runtime" / "lifecycle.lock"
