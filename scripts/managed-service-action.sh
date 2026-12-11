@@ -31,7 +31,7 @@ if ! mkdir -m 700 -- "$LOCK" 2>/dev/null; then
   fi
   exit 3
 fi
-printf '%s\\n' "$$" > "$LOCK/pid"
+printf '%s\n' "$$" > "$LOCK/pid"
 trap 'rm -rf -- "$LOCK"' EXIT
 
 sleep 1
